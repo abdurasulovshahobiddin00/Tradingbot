@@ -1,0 +1,6 @@
+{
+  "name": "Binance Trading Bot",
+  "description": "Next.js and Vercel-ready Binance automated trading bot with SMC strategies, 1:3 risk management, Supabase integration, live dashboard, and backtester.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
