@@ -193,6 +193,54 @@ export interface BotLogMessage {
   data?: Record<string, any>;
 }
 
+export interface PaperBalance {
+  id?: string;
+  total: number;
+  free: number;
+  locked: number;
+  currency: string;
+  updated_at?: string;
+}
+
+export interface PaperOrder {
+  id: string;
+  symbol: string;
+  side: 'BUY' | 'SELL';
+  position_side?: 'LONG' | 'SHORT';
+  type: 'MARKET' | 'LIMIT' | 'STOP_LOSS' | 'TAKE_PROFIT';
+  price: number;
+  amount: number;
+  notional_value: number;
+  stop_loss?: number;
+  take_profit?: number;
+  status: 'FILLED' | 'OPEN' | 'CANCELLED' | 'REJECTED';
+  pnl?: number;
+  pnl_percentage?: number;
+  strategy?: string;
+  reason?: string;
+  created_at: string;
+  closed_at?: string;
+}
+
+export interface BinanceAccountBalance {
+  asset: string;
+  free: number;
+  locked: number;
+  total: number;
+}
+
+export interface BinanceAccountInfo {
+  isLive: boolean;
+  isFutures: boolean;
+  totalWalletBalance: number;
+  availableBalance: number;
+  unrealizedProfit: number;
+  balances: BinanceAccountBalance[];
+  makerCommission?: number;
+  takerCommission?: number;
+  canTrade?: boolean;
+}
+
 export interface LiveTicker {
   symbol: string;
   price: number;
@@ -202,3 +250,4 @@ export interface LiveTicker {
   volume24h: number;
   lastUpdated: number;
 }
+

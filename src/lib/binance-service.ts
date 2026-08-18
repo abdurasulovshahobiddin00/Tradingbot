@@ -1,5 +1,7 @@
 import ccxt from 'ccxt';
 import { Candle, LiveTicker } from '../types';
+import { binanceClient } from './binance';
+import { paperTradingEngine } from './paperTrade';
 
 export class BinanceService {
   private exchange: any = null;
@@ -11,10 +13,24 @@ export class BinanceService {
   constructor(config?: { apiKey?: string; apiSecret?: string; isTestnet?: boolean; useFutures?: boolean }) {
     if (config) {
       this.apiKey = config.apiKey || process.env.BINANCE_API_KEY || '';
-      this.apiSecret = config.apiSecret || process.env.BINANCE_API_SECRET || '';
+      this.apiSecret =
+        config.apiSecret || process.env.BINANCE_SECRET_KEY || process.env.BINANCE_API_SECRET || '';
       this.isTestnet = config.isTestnet ?? (process.env.BINANCE_TESTNET !== 'false');
       this.useFutures = config.useFutures ?? (process.env.BINANCE_USE_FUTURES === 'true');
+    } else {
+      this.apiKey = process.env.BINANCE_API_KEY || '';
+      this.apiSecret = process.env.BINANCE_SECRET_KEY || process.env.BINANCE_API_SECRET || '';
+      this.isTestnet = process.env.BINANCE_TESTNET !== 'false';
+      this.useFutures = process.env.BINANCE_USE_FUTURES === 'true';
     }
+
+    binanceClient.updateConfig({
+      apiKey: this.apiKey,
+      secretKey: this.apiSecret,
+      isTestnet: this.isTestnet,
+      isFutures: this.useFutures,
+    });
+
     this.initializeClient();
   }
 
@@ -50,42 +66,31 @@ export class BinanceService {
     this.apiSecret = apiSecret;
     this.isTestnet = isTestnet;
     this.useFutures = useFutures;
+
+    binanceClient.updateConfig({
+      apiKey,
+      secretKey: apiSecret,
+      isTestnet,
+      isFutures: useFutures,
+    });
+
     this.initializeClient();
   }
 
   // Fetch real-time OHLCV candles
-  public async fetchOHLCV(symbol: string = 'BTC/USDT', timeframe: string = '5m', limit: number = 100): Promise<Candle[]> {
-    const formattedSymbol = symbol.replace('/', '').toUpperCase();
-    
-    // 1. Try public Binance REST API first for ultra-fast, robust rate-limit-free candles
+  public async fetchOHLCV(
+    symbol: string = 'BTC/USDT',
+    timeframe: string = '5m',
+    limit: number = 100
+  ): Promise<Candle[]> {
+    // 1. Native Direct Binance Client
     try {
-      const intervalMap: Record<string, string> = {
-        '1m': '1m', '3m': '3m', '5m': '5m', '15m': '15m', '30m': '30m',
-        '1h': '1h', '2h': '2h', '4h': '4h', '6h': '6h', '8h': '8h',
-        '12h': '12h', '1d': '1d', '3d': '3d', '1w': '1w'
-      };
-      const interval = intervalMap[timeframe] || '5m';
-      const endpoint = `https://api.binance.com/api/v3/klines?symbol=${formattedSymbol}&interval=${interval}&limit=${limit}`;
-
-      const res = await fetch(endpoint, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-        cache: 'no-store'
-      });
-
-      if (res.ok) {
-        const rawData: any[][] = await res.json();
-        return rawData.map((k) => ({
-          timestamp: Number(k[0]),
-          open: parseFloat(k[1]),
-          high: parseFloat(k[2]),
-          low: parseFloat(k[3]),
-          close: parseFloat(k[4]),
-          volume: parseFloat(k[5]),
-          datetime: new Date(Number(k[0])).toISOString()
-        }));
+      const candles = await binanceClient.fetchKlines(symbol, timeframe, limit);
+      if (candles && candles.length > 0) {
+        return candles;
       }
-    } catch (fetchErr) {
-      console.warn(`[BinanceService] Public REST klines failed for ${symbol}, trying CCXT...`, fetchErr);
+    } catch (err) {
+      console.warn(`[BinanceService] binanceClient.fetchKlines notice:`, err);
     }
 
     // 2. Fallback to CCXT client
@@ -99,80 +104,80 @@ export class BinanceService {
           low: Number(c[3]),
           close: Number(c[4]),
           volume: Number(c[5]),
-          datetime: new Date(Number(c[0])).toISOString()
+          datetime: new Date(Number(c[0])).toISOString(),
         }));
       } catch (ccxtErr) {
         console.error(`[BinanceService] CCXT fetchOHLCV error:`, ccxtErr);
       }
     }
 
-    // 3. Fallback to synthetic realistic high-liquidity crypto candles if network is unreachable
     return this.generateSyntheticCandles(symbol, limit, timeframe);
   }
 
   // Fetch 24h ticker data for symbols
   public async fetchTicker(symbol: string = 'BTC/USDT'): Promise<LiveTicker> {
-    const formattedSymbol = symbol.replace('/', '').toUpperCase();
     try {
-      const res = await fetch(`https://api.binance.com/api/v3/ticker/24hr?symbol=${formattedSymbol}`);
-      if (res.ok) {
-        const data = await res.json();
-        return {
-          symbol,
-          price: parseFloat(data.lastPrice),
-          change24h: parseFloat(data.priceChangePercent),
-          high24h: parseFloat(data.highPrice),
-          low24h: parseFloat(data.lowPrice),
-          volume24h: parseFloat(data.volume),
-          lastUpdated: Date.now()
-        };
-      }
-    } catch (e) {
-      // Fallback
+      return await binanceClient.fetchTicker(symbol);
+    } catch (err) {
+      const defaultPrices: Record<string, number> = {
+        'BTC/USDT': 96450,
+        'ETH/USDT': 2780,
+        'SOL/USDT': 194.5,
+        'BNB/USDT': 655.2,
+        'XRP/USDT': 2.45,
+      };
+      const price = defaultPrices[symbol] || 100;
+      return {
+        symbol,
+        price,
+        change24h: 2.34,
+        high24h: price * 1.03,
+        low24h: price * 0.97,
+        volume24h: 15420.5,
+        lastUpdated: Date.now(),
+      };
     }
-
-    const defaultPrices: Record<string, number> = {
-      'BTC/USDT': 96450,
-      'ETH/USDT': 2780,
-      'SOL/USDT': 194.5,
-      'BNB/USDT': 655.2,
-      'XRP/USDT': 2.45
-    };
-    const price = defaultPrices[symbol] || 100;
-
-    return {
-      symbol,
-      price,
-      change24h: 2.34,
-      high24h: price * 1.03,
-      low24h: price * 0.97,
-      volume24h: 15420.5,
-      lastUpdated: Date.now()
-    };
   }
 
-  // Fetch real account balance if keys configured
+  // Fetch account balance (Real Binance balance or Paper Balance)
   public async fetchBalance(): Promise<{ free: number; used: number; total: number; isLive: boolean }> {
-    if (this.apiKey && this.apiSecret && this.exchange) {
+    if (this.apiKey && this.apiSecret) {
       try {
-        const balance = await this.exchange.fetchBalance();
-        const usdt = balance.USDT || balance.total?.USDT || { free: 0, used: 0, total: 0 };
-        return {
-          free: usdt.free ?? 0,
-          used: usdt.used ?? 0,
-          total: usdt.total ?? 0,
-          isLive: true
-        };
+        const account = await binanceClient.getAccountInfo();
+        if (account.isLive) {
+          return {
+            free: account.availableBalance,
+            used: account.totalWalletBalance - account.availableBalance,
+            total: account.totalWalletBalance,
+            isLive: true,
+          };
+        }
       } catch (err: any) {
-        console.warn('[BinanceService] Could not fetch real balance from Binance API:', err?.message);
+        console.warn('[BinanceService] Could not fetch balance via direct client, checking CCXT...', err?.message);
+      }
+
+      if (this.exchange) {
+        try {
+          const balance = await this.exchange.fetchBalance();
+          const usdt = balance.USDT || balance.total?.USDT || { free: 0, used: 0, total: 0 };
+          return {
+            free: usdt.free ?? 0,
+            used: usdt.used ?? 0,
+            total: usdt.total ?? 0,
+            isLive: true,
+          };
+        } catch (err: any) {
+          console.warn('[BinanceService] CCXT balance fetch error:', err?.message);
+        }
       }
     }
 
+    const paperBal = await paperTradingEngine.getBalance();
     return {
-      free: 10000,
-      used: 0,
-      total: 10000,
-      isLive: false
+      free: paperBal.free,
+      used: paperBal.locked,
+      total: paperBal.total,
+      isLive: false,
     };
   }
 
@@ -186,38 +191,54 @@ export class BinanceService {
     stopLoss?: number;
     takeProfit?: number;
   }) {
-    if (this.apiKey && this.apiSecret && this.exchange) {
+    // 1. Live Binance Execution
+    if (this.apiKey && this.apiSecret) {
       try {
-        // Place main entry order
-        const order = await this.exchange.createOrder(
-          params.symbol,
-          params.type,
-          params.side,
-          params.amount,
-          params.price
-        );
+        const orderResult = await binanceClient.createOrder({
+          symbol: params.symbol,
+          side: params.side.toUpperCase() as 'BUY' | 'SELL',
+          type: params.type.toUpperCase() as 'MARKET' | 'LIMIT',
+          quantity: params.amount,
+          price: params.price,
+          stopLoss: params.stopLoss,
+          takeProfit: params.takeProfit,
+        });
 
         return {
           success: true,
-          orderId: order.id,
-          status: order.status || 'FILLED',
-          raw: order
+          orderId: orderResult.orderId || orderResult.id,
+          status: orderResult.status || 'FILLED',
+          raw: orderResult,
         };
       } catch (err: any) {
-        console.error('[BinanceService] Error placing live order:', err);
+        console.error('[BinanceService] Error placing live order via binanceClient:', err);
         return {
           success: false,
-          error: err?.message || 'Failed to place live order on Binance'
+          error: err?.message || 'Failed to place live order on Binance',
         };
       }
     }
 
-    // Simulated / Paper trade fill
+    // 2. Simulated / Paper trade fill
+    const ticker = await this.fetchTicker(params.symbol);
+    const entryPrice = params.price || ticker.price;
+    const paperResult = await paperTradingEngine.executeOrder({
+      symbol: params.symbol,
+      side: params.side.toUpperCase() as 'BUY' | 'SELL',
+      price: entryPrice,
+      amount: params.amount,
+      stopLoss: params.stopLoss,
+      takeProfit: params.takeProfit,
+      reason: 'Manual or Algo Simulated Fill',
+    });
+
     return {
       success: true,
-      orderId: `paper-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      orderId: paperResult.order.id,
       status: 'FILLED',
-      simulated: true
+      simulated: true,
+      order: paperResult.order,
+      position: paperResult.position,
     };
   }
 
@@ -228,14 +249,19 @@ export class BinanceService {
       'ETH/USDT': 2780,
       'SOL/USDT': 194.5,
       'BNB/USDT': 655.2,
-      'XRP/USDT': 2.45
+      'XRP/USDT': 2.45,
     };
     let currentPrice = basePriceMap[symbol] || 100;
     const now = Date.now();
-    const intervalMs = timeframe === '15m' ? 15 * 60 * 1000 : timeframe === '1h' ? 60 * 60 * 1000 : 5 * 60 * 1000;
+    const intervalMs =
+      timeframe === '15m'
+        ? 15 * 60 * 1000
+        : timeframe === '1h'
+        ? 60 * 60 * 1000
+        : 5 * 60 * 1000;
     const candles: Candle[] = [];
 
-    let time = now - (count * intervalMs);
+    let time = now - count * intervalMs;
     for (let i = 0; i < count; i++) {
       const deltaPercent = (Math.random() - 0.49) * 0.008;
       const open = currentPrice;
@@ -251,7 +277,7 @@ export class BinanceService {
         low: Number(low.toFixed(low < 10 ? 4 : 2)),
         close: Number(close.toFixed(close < 10 ? 4 : 2)),
         volume: Number(volume.toFixed(2)),
-        datetime: new Date(time).toISOString()
+        datetime: new Date(time).toISOString(),
       });
 
       currentPrice = close;
